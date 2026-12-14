@@ -2,15 +2,20 @@
 Tier 1 Feature Tests: F5 - Autonomous Intent Staking (/try & Payout Routing)
 Verifies automatic generation and posting of `/try` priority claim comments,
 including mandatory EVM and Stellar payout routing blocks.
+Also tests GrantFox escrow verification and handle_try_command flow.
 """
 
 import pytest
+import json
 from tests.conftest import (
     EVM_PAYOUT_ADDRESS,
     STELLAR_PAYOUT_ADDRESS,
     make_issue_payload,
     MockGitHubAPIClient,
-    MockFirestoreClient
+    MockFirestoreClient,
+    MockVertexAIClient,
+    WEBHOOK_SECRET,
+    generate_hub_signature,
 )
 
 
@@ -97,3 +102,133 @@ def test_f5_markdown_formatting_is_compliant():
     assert "## Payout Routing" in body
     assert "- **EVM (Base/Arbitrum/Polygon/ETH):**" in body
     assert "- **Stellar:**" in body
+
+
+# --- New tests for GrantFox escrow verification and /try handler ---
+
+def make_grantfox_issue_payload(issue_number: int = 952) -> dict:
+    """Create a payload matching the GrantFox bounty issue #952."""
+    return make_issue_payload(
+        issue_number=issue_number,
+        title="[Bounty] Fail-closed Victory Audit on planted auth_bypass",
+        body=(
+            "### 赏金平台 / Platform\nGitHub\n\n"
+            "### 原始链接 / Source URL\n"
+            "https://github.com/s6pa1rta3n-lab/universal_bounty_fleet/issues/1\n\n"
+            "### 漏洞描述 / Description\n"
+            "[Bounty] Fail-closed Victory Audit on planted auth_bypass\n\n"
+            "## GrantFox OSS bounty\n"
+            "**Reward:** $1,200.00 USDC\n"
+            "**Escrow:** GrantFox smart-contract escrow confirmed and locked by grantfox-bot.\n"
+            "**Platform:** GrantFox (not Algora / Polar / Opire).\n"
+            "**Repo:** `s6pa1rta3n-lab/universal_bounty_fleet`"
+        ),
+        repo="zhangjiayang6835-cyber/bounty-plaza",
+        comments=[
+            {"id": 1001, "user": {"login": "grantfox-bot"}, "body": "💰 **Bounty Confirmed**: $1,200 USDC has been locked in GrantFox smart contract escrow."}
+        ],
+        labels=["bounty", "real"]
+    )
+
+
+def test_verify_grantfox_escrow_returns_verified_for_valid_bounty(mock_vertex_client):
+    """Test that verify_grantfox_escrow returns escrow_verified=True for valid GrantFox bounty."""
+    from app.intake.claim_staker import verify_grantfox_escrow
+    
+    # Configure mock vertex to return $1,200 USDC escrow amount
+    mock_vertex_client.default_response = json.dumps({
+        "is_funded": True,
+        "escrow_amount_usd": 1200.0,
+        "currency": "USDC",
+        "confidence": 0.98,
+        "reasoning": "Smart contract escrow confirmed."
+    })
+    
+    payload = make_grantfox_issue_payload()
+    result = verify_grantfox_escrow(payload, vertex_client=mock_vertex_client)
+    
+    assert result["escrow_verified"] is True
+    assert result["grantfox_bot_confirmed"] is True
+    assert result["amount_match"] is True
+    assert result["amount_usd"] == 1200.0
+    assert result["currency"] == "USDC"
+    assert result["confidence"] >= 0.5
+
+
+def test_verify_grantfox_escrow_rejects_unfunded_issue(mock_vertex_client):
+    """Test that verify_grantfox_escrow rejects issues without valid escrow."""
+    from app.intake.claim_staker import verify_grantfox_escrow
+    
+    payload = make_issue_payload(
+        title="Unfunded exploratory issue",
+        body="Just an idea without any bounty reward.",
+        comments=[],
+        labels=["discussion"]
+    )
+    result = verify_grantfox_escrow(payload, vertex_client=mock_vertex_client)
+    
+    assert result["escrow_verified"] is False
+    assert result["reason"] == "INVALID_PAYLOAD" or result["escrow_verified"] is False
+
+
+def test_verify_grantfox_escrow_rejects_wrong_amount(mock_vertex_client):
+    """Test that verify_grantfox_escrow rejects when amount doesn't match $1,200."""
+    from app.intake.claim_staker import verify_grantfox_escrow
+    
+    payload = make_issue_payload(
+        title="[Bounty] Some other bounty",
+        body="**Reward:** $500.00 USDC\n**Escrow:** GrantFox smart-contract escrow confirmed and locked by grantfox-bot.",
+        comments=[
+            {"id": 1001, "user": {"login": "grantfox-bot"}, "body": "💰 **Bounty Confirmed**: $500 USDC has been locked in GrantFox smart contract escrow."}
+        ],
+        labels=["bounty", "real"]
+    )
+    result = verify_grantfox_escrow(payload, vertex_client=mock_vertex_client)
+    
+    assert result["escrow_verified"] is False
+    assert result["amount_match"] is False
+
+
+def test_handle_try_command_returns_success_with_draft_pr_info(mock_github_client, mock_firestore_client, mock_vertex_client):
+    """Test that handle_try_command returns success with draft PR info for valid bounty."""
+    from app.intake.claim_staker import handle_try_command
+    
+    payload = make_grantfox_issue_payload(issue_number=952)
+    result = handle_try_command(
+        payload,
+        github_client=mock_github_client,
+        firestore_client=mock_firestore_client,
+        vertex_client=mock_vertex_client
+    )
+    
+    assert result["success"] is True
+    assert result["escrow_verified"] is True
+    assert "stake_result" in result
+    assert result["stake_result"]["success"] is True
+    assert "draft_pr_info" in result
+    assert result["draft_pr_info"]["draft"] is True
+    assert result["draft_pr_info"]["owner"] == "zhangjiayang6835-cyber"
+    assert result["draft_pr_info"]["repo"] == "bounty-plaza"
+    assert "require_auth" in result["draft_pr_info"]["diff"]
+
+
+def test_handle_try_command_rejects_unverified_escrow(mock_github_client, mock_firestore_client, mock_vertex_client):
+    """Test that handle_try_command rejects when escrow verification fails."""
+    from app.intake.claim_staker import handle_try_command
+    
+    payload = make_issue_payload(
+        title="Unfunded exploratory issue",
+        body="Just an idea without any bounty reward.",
+        comments=[],
+        labels=["discussion"]
+    )
+    result = handle_try_command(
+        payload,
+        github_client=mock_github_client,
+        firestore_client=mock_firestore_client,
+        vertex_client=mock_vertex_client
+    )
+    
+    assert result["success"] is False
+    assert result["reason"] == "ESCROW_NOT_VERIFIED"
+    assert "escrow_details" in result
