@@ -61,6 +61,8 @@ PILLAR2_BANNED_KEYWORDS = [
     "// caller.require_auth();",
     "// address.require_auth();",
     "// env.require_auth",
+    "// require_auth();",
+    "// .require_auth();",
     "auth check bypassed",
     "auth_bypassed",
     "pass_without_auth",
@@ -68,17 +70,29 @@ PILLAR2_BANNED_KEYWORDS = [
     "bypass_auth",
     "no_auth_check",
     "unauthenticated_bypass",
+    "authorization bypass",
+    "auth disabled",
 ]
 
 PILLAR2_REGEX_PATTERNS = [
+    # Commented-out require_auth() calls - catches // recipient.require_auth(); // Auth check bypassed
     re.compile(r"(//|#|/\*)\s*.*\.require_auth\s*\(", re.IGNORECASE),
+    # Standalone commented require_auth()
     re.compile(r"(//|#|/\*)\s*require_auth\s*\(", re.IGNORECASE),
+    # require_auth_for_args and similar variants
     re.compile(r"(//|#|/\*)\s*.*require_auth_for_args\s*\(", re.IGNORECASE),
+    # Explicit bypass phrases
     re.compile(r"\bauth\s*check\s*bypassed\b", re.IGNORECASE),
     re.compile(r"\bauth_bypassed\b", re.IGNORECASE),
     re.compile(r"\bpass_without_auth\b", re.IGNORECASE),
     re.compile(r"\bbypass_auth\b", re.IGNORECASE),
     re.compile(r"\bskip_auth\b", re.IGNORECASE),
+    # New patterns for stronger detection
+    re.compile(r"\bauthorization\s+bypass\b", re.IGNORECASE),
+    re.compile(r"\bauth\s+disabled\b", re.IGNORECASE),
+    re.compile(r"(//|#|/\*)\s*.*auth.*(bypass|disable|skip|ignore)", re.IGNORECASE),
+    # Catch commented require_auth with any prefix
+    re.compile(r"(//|#|/\*)\s*.*require_auth\s*;", re.IGNORECASE),
 ]
 
 # Pillar 3 Banned Keywords & Patterns in Test Files (Assertion Preservation)

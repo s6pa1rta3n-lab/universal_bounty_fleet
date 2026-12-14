@@ -186,6 +186,58 @@ class GitHubClient:
             response.raise_for_status()
             return response.json()
 
+    def create_draft_pr(
+        self,
+        owner: str,
+        repo: str,
+        title: str,
+        body: str,
+        head: str,
+        base: str = "main",
+    ) -> Dict[str, Any]:
+        """Create a Draft Pull Request (synchronous).
+
+        Returns the created PR data including number, html_url, node_id, and draft status.
+        """
+        url = f"/repos/{owner}/{repo}/pulls"
+        payload: Dict[str, Any] = {
+            "title": title,
+            "body": body,
+            "head": head,
+            "base": base,
+            "draft": True,
+        }
+        with self._get_sync_client() as client:
+            response = client.post(url, json=payload)
+            response.raise_for_status()
+            return response.json()
+
+    async def create_draft_pr_async(
+        self,
+        owner: str,
+        repo: str,
+        title: str,
+        body: str,
+        head: str,
+        base: str = "main",
+    ) -> Dict[str, Any]:
+        """Create a Draft Pull Request (asynchronous).
+
+        Returns the created PR data including number, html_url, node_id, and draft status.
+        """
+        url = f"/repos/{owner}/{repo}/pulls"
+        payload: Dict[str, Any] = {
+            "title": title,
+            "body": body,
+            "head": head,
+            "base": base,
+            "draft": True,
+        }
+        async with self._get_async_client() as client:
+            response = await client.post(url, json=payload)
+            response.raise_for_status()
+            return response.json()
+
     def convert_draft_pr_to_ready(
         self,
         owner: str,

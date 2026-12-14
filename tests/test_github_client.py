@@ -166,3 +166,96 @@ class TestGitHubClient:
 
         assert res["id"] == 999123
         assert res["body"] == "/try claim"
+
+
+def test_create_draft_pr():
+    """Test creating a Draft Pull Request (synchronous)."""
+    mock_transport = MockTransport()
+    original_handle = mock_transport.handle_request
+
+    def handle_with_pr_creation(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls") and request.method == "POST":
+            content = json.loads(request.read())
+            assert content.get("draft") is True
+            assert "title" in content
+            assert "head" in content
+            assert "base" in content
+            return httpx.Response(
+                201,
+                json={
+                    "id": 303,
+                    "number": 106,
+                    "title": content.get("title"),
+                    "body": content.get("body"),
+                    "head": {"ref": content.get("head")},
+                    "base": {"ref": content.get("base")},
+                    "draft": True,
+                    "node_id": "PR_kwDOJ_draft123",
+                    "html_url": "https://github.com/stellar-org/soroban-contracts/pull/106",
+                },
+            )
+        return original_handle(request)
+
+    mock_transport.handle_request = handle_with_pr_creation
+    mock_transport.handle_async_request = handle_with_pr_creation
+
+    client = GitHubClient(token="ghp_test_token", custom_transport=mock_transport)
+
+    res = client.create_draft_pr(
+        owner="stellar-org",
+        repo="soroban-contracts",
+        title="[Bounty] Fail-closed Victory Audit",
+        body="Automated draft PR for bounty issue.",
+        head="bounty-952-audit",
+        base="main",
+    )
+
+    assert res["number"] == 106
+    assert res["draft"] is True
+    assert res["node_id"] == "PR_kwDOJ_draft123"
+    assert "bounty-952-audit" in res["head"]["ref"]
+
+
+@pytest.mark.asyncio
+async def test_create_draft_pr_async():
+    """Test creating a Draft Pull Request asynchronously."""
+    mock_transport = MockTransport()
+    original_handle = mock_transport.handle_request
+
+    async def handle_with_pr_creation(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pulls") and request.method == "POST":
+            content = json.loads(request.read())
+            assert content.get("draft") is True
+            return httpx.Response(
+                201,
+                json={
+                    "id": 304,
+                    "number": 107,
+                    "title": content.get("title"),
+                    "body": content.get("body"),
+                    "head": {"ref": content.get("head")},
+                    "base": {"ref": content.get("base")},
+                    "draft": True,
+                    "node_id": "PR_kwDOJ_draft456",
+                    "html_url": "https://github.com/stellar-org/soroban-contracts/pull/107",
+                },
+            )
+        return original_handle(request)
+
+    mock_transport.handle_request = handle_with_pr_creation
+    mock_transport.handle_async_request = handle_with_pr_creation
+
+    client = GitHubClient(token="ghp_test_token", custom_transport=mock_transport)
+
+    res = await client.create_draft_pr_async(
+        owner="stellar-org",
+        repo="soroban-contracts",
+        title="[Bounty] Another Victory Audit",
+        body="Automated draft PR.",
+        head="bounty-953-audit",
+        base="main",
+    )
+
+    assert res["number"] == 107
+    assert res["draft"] is True
+    assert res["node_id"] == "PR_kwDOJ_draft456"
